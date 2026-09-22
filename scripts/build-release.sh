@@ -2,16 +2,16 @@
 set -e
 
 # Configuration
-APP_NAME="Itsytv"
-BUNDLE_ID="com.itsytv.app"
+APP_NAME="Classroom Remote"
+BUNDLE_ID="com.pastapeddler.itsytv"
 VERSION=$(grep 'MARKETING_VERSION:' project.yml | grep -v CFBundle | sed 's/.*: *"\(.*\)"/\1/')
-SIGNING_IDENTITY="Developer ID Application: Nikolajs Ustinovs (R892A93W42)"
+SIGNING_IDENTITY="Developer ID Application: Eric Amodeo (ARN732594F)"
 
 # Paths
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="$PROJECT_DIR/dist"
-ARCHIVE_PATH="$DIST_DIR/itsytv.xcarchive"
+ARCHIVE_PATH="$DIST_DIR/ClassroomRemote.xcarchive"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 DMG_PATH="$DIST_DIR/$APP_NAME-$VERSION.dmg"
 
@@ -42,9 +42,9 @@ echo "==> Checking architectures..."
 lipo -info "$ARCHIVE_APP/Contents/MacOS/$APP_NAME"
 
 # Find Developer ID provisioning profile
-PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Itsytv Developer ID" && echo "$1"' _ {} \;)
+PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Classroom Remote Developer ID" && echo "$1"' _ {} \;)
 if [ -z "$PROFILE_PATH" ]; then
-    echo "ERROR: 'Itsytv Developer ID' provisioning profile not found."
+    echo "ERROR: 'Classroom Remote Developer ID' provisioning profile not found."
     echo "Download it from developer.apple.com and double-click to install."
     exit 1
 fi
@@ -63,17 +63,17 @@ done
 # Create resolved entitlements (Xcode variables aren't available during manual signing)
 # Also inject application-identifier, team-identifier, and keychain-access-groups
 # which Xcode adds automatically but manual codesign does not.
-RESOLVED_ENTITLEMENTS="$DIST_DIR/itsytv-resolved.entitlements"
+RESOLVED_ENTITLEMENTS="$DIST_DIR/classroom-remote-resolved.entitlements"
 cp "$PROJECT_DIR/itsytv/itsytv-direct.entitlements" "$RESOLVED_ENTITLEMENTS"
 
 # Inject entitlements that Xcode normally adds during signing
 sed -i '' 's|</dict>|    <key>com.apple.application-identifier</key>\
-    <string>R892A93W42.com.itsytv.app</string>\
+    <string>ARN732594F.com.pastapeddler.itsytv</string>\
     <key>com.apple.developer.team-identifier</key>\
-    <string>R892A93W42</string>\
+    <string>ARN732594F</string>\
     <key>keychain-access-groups</key>\
     <array>\
-        <string>R892A93W42.*</string>\
+        <string>ARN732594F.*</string>\
     </array>\
 </dict>|' "$RESOLVED_ENTITLEMENTS"
 
@@ -114,14 +114,12 @@ echo "    App: $APP_BUNDLE"
 echo "    DMG: $DMG_PATH"
 echo "    SHA256: $SHA256"
 echo ""
-echo "To notarize, run:"
-echo "    xcrun notarytool submit \"$DMG_PATH\" --apple-id <APPLE_ID> --team-id <TEAM_ID> --password <APP_SPECIFIC_PASSWORD> --wait"
-echo "    xcrun stapler staple \"$DMG_PATH\""
+echo "Next steps for Jamf deployment:"
 echo ""
-echo "To create a GitHub release:"
-echo "    gh release create v$VERSION \"$DMG_PATH\" --title \"v$VERSION\" --generate-notes"
+echo "  1. Notarize the app (staple the .app, not the DMG -- the .pkg ships the app):"
+echo "       xcrun notarytool submit \"$DMG_PATH\" --keychain-profile canisius --wait"
+echo "       xcrun stapler staple \"$APP_BUNDLE\""
 echo ""
-echo "To update Homebrew tap (after notarizing and uploading to GitHub):"
-echo "    1. Get SHA256 of the NOTARIZED DMG: shasum -a 256 \"$DMG_PATH\""
-echo "    2. Update Casks/itsytv.rb in homebrew-tap with version \"$VERSION\" and new sha256"
-echo "    3. Commit and push the tap"
+echo "  2. Build the signed installer package for Jamf upload:"
+echo "       ./scripts/build-pkg.sh"
+echo ""
