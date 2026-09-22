@@ -262,12 +262,6 @@ final class AppController: NSObject, NSMenuDelegate {
                 }
             }
             menu.addItem(loginItem)
-            #if !APPSTORE
-            let updateItem = createActionItem(title: "Check for updates...", symbolName: "arrow.triangle.2.circlepath") {
-                UpdateChecker.check()
-            }
-            menu.addItem(updateItem)
-            #endif
             let quitItem = createActionItem(title: "Quit", symbolName: "power") {
                 NSApplication.shared.terminate(nil)
             }
