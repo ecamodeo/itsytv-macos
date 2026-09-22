@@ -112,7 +112,8 @@ echo "==> Verifying the app can launch..."
 LAUNCH_PID=$!
 sleep 4
 if kill -0 "$LAUNCH_PID" 2>/dev/null; then
-    kill "$LAUNCH_PID" 2>/dev/null || true
+    # Braces keep the shell's job-control "Terminated" notice off the log.
+    { kill "$LAUNCH_PID" && wait "$LAUNCH_PID"; } 2>/dev/null || true
     echo "    launches cleanly"
 else
     wait "$LAUNCH_PID" 2>/dev/null || LAUNCH_STATUS=$?
