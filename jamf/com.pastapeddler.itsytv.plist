@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	    Classroom Remote - managed favourites.
+
+	    Upload this as a Custom Settings payload in a Jamf configuration
+	    profile, using preference domain:  com.pastapeddler.itsytv
+
+	    Each string must match the Apple TV's name EXACTLY. That name is the
+	    Bonjour service name and the device identifier, so a mismatch means
+	    the pin never resolves to a device.
+
+	    Devices listed here appear pinned at the top of the menu for every
+	    teacher in scope, are shown with a muted star, and cannot be removed
+	    by the user. Teachers' own pins merge in alongside these.
+	-->
+	<key>pinnedDevices</key>
+	<array>
+		<string>Room 214 Apple TV</string>
+		<string>Library Apple TV</string>
+	</array>
+</dict>
+</plist>
