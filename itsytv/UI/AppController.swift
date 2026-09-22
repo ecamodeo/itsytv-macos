@@ -18,6 +18,32 @@ final class AppController: NSObject, NSMenuDelegate {
     private var panel: NSPanel?
     private var panelDeviceID: String?
     private var keyboardMonitor: Any?
+    private var deviceSearchText = ""
+    private var isMenuOpen = false
+
+    /// Device rows are tagged so they can be replaced without rebuilding the
+    /// whole menu, which would destroy the search field mid-edit.
+    private static let deviceRowTag = 8100
+
+    private lazy var deviceSearchView: DeviceSearchMenuItemView = {
+        let view = DeviceSearchMenuItemView(
+            width: DS.ControlSize.menuItemWidth,
+            height: DS.ControlSize.menuItemHeight,
+            placeholder: "Search devices..."
+        )
+        view.onQueryChange = { [weak self] query in
+            guard let self else { return }
+            self.deviceSearchText = query
+            self.refreshDeviceRows()
+        }
+        return view
+    }()
+
+    private lazy var deviceSearchItem: NSMenuItem = {
+        let item = NSMenuItem(title: "Search", action: nil, keyEquivalent: "")
+        item.view = deviceSearchView
+        return item
+    }()
     private var alwaysOnTopObserver: NSObjectProtocol?
 
     init(manager: AppleTVManager, iconLoader: AppIconLoader) {
@@ -167,7 +193,13 @@ final class AppController: NSObject, NSMenuDelegate {
         switch currentStatus {
         case .disconnected:
             dismissPanel()
-            rebuildMenu()
+            if isMenuOpen {
+                // A full rebuild would destroy the search field while the user
+                // is typing; only the device rows need to change.
+                refreshDeviceRows()
+            } else {
+                rebuildMenu()
+            }
         case .connecting:
             if panel != nil {
                 // Panel already open — SwiftUI will update content
@@ -263,21 +295,199 @@ final class AppController: NSObject, NSMenuDelegate {
     }
 
     private func buildDeviceList() {
-        hasPairedDevice = false
-        if manager.discoveredDevices.isEmpty {
+        let devices = manager.discoveredDevices
+
+        // Record where each device is reachable so that a pinned device can
+        // still be woken after it stops being advertised.
+        for device in devices {
+            PinnedDeviceStorage.rememberHost(for: device.name, host: device.host)
+        }
+
+        // Computed over the unfiltered list: this drives unrelated UI and must
+        // not change just because a search is hiding the paired device.
+        hasPairedDevice = devices.contains { KeychainStorage.load(for: $0.id) != nil }
+
+        // Pinned devices remain listed while offline, so an empty scan is only
+        // really empty when nothing is pinned either.
+        if devices.isEmpty && pinnedDeviceNames().isEmpty && deviceSearchText.isEmpty {
             let scanning = NSMenuItem(title: "Scanning for devices...", action: nil, keyEquivalent: "")
             scanning.isEnabled = false
             menu.addItem(scanning)
-        } else {
-            let sorted = manager.discoveredDevices.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            for device in sorted {
-                let isPaired = KeychainStorage.load(for: device.id) != nil
-                if isPaired { hasPairedDevice = true }
-                let item = createDeviceItem(device: device, isPaired: isPaired)
-                menu.addItem(item)
-            }
+            return
+        }
+
+        menu.addItem(deviceSearchItem)
+        for item in makeDeviceRows() {
+            menu.addItem(item)
         }
     }
+
+    /// Build the device rows for the current query. Every returned item is
+    /// tagged so `refreshDeviceRows()` can swap them out in place.
+    private func makeDeviceRows() -> [NSMenuItem] {
+        var rows: [NSMenuItem] = []
+
+        let devices = manager.discoveredDevices
+        let sorted = devices.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let matching = sorted.filter { matchesDeviceSearch($0.name) }
+
+        var discoveredByName: [String: AppleTVDevice] = [:]
+        for device in sorted {
+            discoveredByName[device.name] = device
+        }
+
+        let pinnedNames = pinnedDeviceNames()
+        let pinnedMatching = pinnedNames
+            .filter { matchesDeviceSearch($0) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let unpinnedMatching = matching.filter { !pinnedNames.contains($0.name) }
+
+        if pinnedMatching.isEmpty && unpinnedMatching.isEmpty {
+            let empty = NSMenuItem(title: "No matching devices", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            rows.append(empty)
+        } else {
+            // Pinned section, above a separator. Pinned devices that are not
+            // currently advertised are still listed, dimmed, so they stay reachable.
+            for name in pinnedMatching {
+                if let device = discoveredByName[name] {
+                    let isPaired = KeychainStorage.load(for: device.id) != nil
+                    rows.append(createDeviceItem(device: device, isPaired: isPaired))
+                } else {
+                    rows.append(createOfflinePinnedItem(name: name))
+                }
+            }
+
+            if !pinnedMatching.isEmpty && !unpinnedMatching.isEmpty {
+                rows.append(NSMenuItem.separator())
+            }
+
+            for device in unpinnedMatching {
+                let isPaired = KeychainStorage.load(for: device.id) != nil
+                rows.append(createDeviceItem(device: device, isPaired: isPaired))
+            }
+        }
+
+        for row in rows {
+            row.tag = Self.deviceRowTag
+        }
+        return rows
+    }
+
+    /// Replace just the device rows, leaving the search field untouched so it
+    /// keeps both its text and first-responder status while typing.
+    private func refreshDeviceRows() {
+        guard let searchIndex = menu.items.firstIndex(of: deviceSearchItem) else {
+            rebuildMenu()
+            return
+        }
+
+        for item in menu.items where item.tag == Self.deviceRowTag {
+            menu.removeItem(item)
+        }
+
+        var insertAt = searchIndex + 1
+        for row in makeDeviceRows() {
+            menu.insertItem(row, at: insertAt)
+            insertAt += 1
+        }
+    }
+
+    private func matchesDeviceSearch(_ name: String) -> Bool {
+        deviceSearchText.isEmpty || name.localizedCaseInsensitiveContains(deviceSearchText)
+    }
+
+    /// Pinned device names: administrator-supplied pins first, then the
+    /// user's own, de-duplicated.
+    private func pinnedDeviceNames() -> [String] {
+        var seen = Set<String>()
+        return (ManagedPreferences.pinnedDeviceNames() + PinnedDeviceStorage.userPinnedNames())
+            .filter { seen.insert($0).inserted }
+    }
+
+    private func makePinStar(frame: NSRect, isPinned: Bool, isManaged: Bool) -> NSImageView {
+        let star = NSImageView(frame: frame)
+        star.image = NSImage(
+            systemSymbolName: isPinned ? "star.fill" : "star",
+            accessibilityDescription: isManaged
+                ? "Pinned by your organization"
+                : (isPinned ? "Unpin device" : "Pin device")
+        )
+        // Managed pins are shown muted rather than gold: they are not
+        // something the user can act on.
+        star.contentTintColor = isManaged
+            ? .secondaryLabelColor
+            : (isPinned ? .systemYellow : .tertiaryLabelColor)
+        star.imageScaling = .scaleProportionallyUpOrDown
+        star.toolTip = isManaged ? "Pinned by your organization" : nil
+        return star
+    }
+
+    /// Row for a pinned device that is not currently being advertised.
+    /// Selecting it re-scans and knocks the device awake.
+    private func createOfflinePinnedItem(name: String) -> NSMenuItem {
+        let height = DS.ControlSize.menuItemHeight
+        let width = DS.ControlSize.menuItemWidth
+
+        let containerView = HighlightingMenuItemView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        // Stay open: waking takes a moment and the menu refreshes in place.
+        containerView.closesMenuOnAction = false
+
+        let iconSize = DS.ControlSize.iconMedium
+        let iconView = NSImageView(frame: NSRect(
+            x: DS.Spacing.md,
+            y: (height - iconSize) / 2,
+            width: iconSize,
+            height: iconSize
+        ))
+        iconView.image = NSImage(systemSymbolName: "appletv", accessibilityDescription: nil)
+        iconView.contentTintColor = .tertiaryLabelColor
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        containerView.addSubview(iconView)
+
+        let rightPadding: CGFloat = 20
+        let starRect = NSRect(
+            x: width - rightPadding - iconSize,
+            y: (height - iconSize) / 2,
+            width: iconSize,
+            height: iconSize
+        )
+        let isManaged = ManagedPreferences.isManaged(name)
+        containerView.addSubview(makePinStar(frame: starRect, isPinned: true, isManaged: isManaged))
+        if !isManaged {
+            containerView.secondaryHitRect = starRect.insetBy(dx: -6, dy: -6)
+            containerView.onSecondaryAction = { [weak self] in
+                PinnedDeviceStorage.togglePin(name)
+                self?.rebuildMenu()
+            }
+        }
+
+        let labelX = DS.Spacing.md + iconSize + DS.Spacing.sm
+        let nameLabel = NSTextField(labelWithString: name)
+        nameLabel.frame = NSRect(
+            x: labelX,
+            y: (height - 17) / 2,
+            width: starRect.minX - DS.Spacing.sm - labelX,
+            height: 17
+        )
+        nameLabel.font = DS.Typography.label
+        nameLabel.textColor = .tertiaryLabelColor
+        nameLabel.lineBreakMode = .byTruncatingTail
+        containerView.addSubview(nameLabel)
+
+        containerView.onAction = { [weak self] in
+            guard let self else { return }
+            let host = PinnedDeviceStorage.wakeHost(for: name)
+            log.info("Waking pinned device \(name, privacy: .public) at \(host, privacy: .public)")
+            self.manager.wake(host: host)
+            self.manager.refreshScanning()
+        }
+
+        let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+        item.view = containerView
+        return item
+    }
+
 
     private func createDeviceItem(device: AppleTVDevice, isPaired: Bool) -> NSMenuItem {
         let height = DS.ControlSize.menuItemHeight
@@ -285,6 +495,8 @@ final class AppController: NSObject, NSMenuDelegate {
 
         let containerView = HighlightingMenuItemView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         containerView.closesMenuOnAction = isPaired
+        let isManaged = ManagedPreferences.isManaged(device.name)
+        let isPinned = isManaged || PinnedDeviceStorage.isPinned(device.name)
 
         // Icon (green for paired devices)
         let iconSize = DS.ControlSize.iconMedium
@@ -295,16 +507,33 @@ final class AppController: NSObject, NSMenuDelegate {
         iconView.imageScaling = .scaleProportionallyUpOrDown
         containerView.addSubview(iconView)
 
-        // Hotkey (right-aligned, for paired devices with assigned hotkey)
+        // Pin toggle (trailing edge)
         let rightPadding: CGFloat = 20
-        var labelRightEdge = width - rightPadding
+        let starSize = DS.ControlSize.iconMedium
+        let starRect = NSRect(
+            x: width - rightPadding - starSize,
+            y: (height - starSize) / 2,
+            width: starSize,
+            height: starSize
+        )
+        containerView.addSubview(makePinStar(frame: starRect, isPinned: isPinned, isManaged: isManaged))
+        if !isManaged {
+            containerView.secondaryHitRect = starRect.insetBy(dx: -6, dy: -6)
+            containerView.onSecondaryAction = { [weak self] in
+                PinnedDeviceStorage.togglePin(device.name)
+                self?.rebuildMenu()
+            }
+        }
+
+        // Hotkey (right-aligned, for paired devices with assigned hotkey)
+        var labelRightEdge = starRect.minX - DS.Spacing.sm
         if isPaired, let keys = HotkeyStorage.load(deviceID: device.id) {
             let hotkeyFont = NSFont.menuFont(ofSize: 13)
             let hotkeyStr = keys.displayString
             let hotkeyAttr = NSAttributedString(string: hotkeyStr, attributes: [.font: hotkeyFont])
             let hotkeyTextSize = hotkeyAttr.size()
             let hotkeyW = ceil(hotkeyTextSize.width) + 4
-            let hotkeyX = width - rightPadding - hotkeyW
+            let hotkeyX = labelRightEdge - hotkeyW
             let hotkeyY = (height - hotkeyTextSize.height) / 2
 
             let hotkeyLabel = NSTextField(labelWithString: hotkeyStr)
@@ -661,11 +890,17 @@ final class AppController: NSObject, NSMenuDelegate {
     // MARK: - NSMenuDelegate
 
     func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        deviceSearchText = ""
+        deviceSearchView.reset()
         manager.refreshScanning()
         rebuildMenu()
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+        deviceSearchText = ""
+        deviceSearchView.reset()
         // Detach so the next status-item click routes to `statusItemClicked`
         // rather than re-opening the menu automatically.
         statusItem.menu = nil
