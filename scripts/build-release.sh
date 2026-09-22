@@ -42,21 +42,30 @@ echo "==> Checking architectures..."
 lipo -info "$ARCHIVE_APP/Contents/MacOS/$APP_NAME"
 
 # Find Developer ID provisioning profile
-# A Developer ID provisioning profile is only required for capabilities this
-# app does not use (iCloud, push, app groups). It is embedded when present and
-# skipped otherwise; the entitlements below are injected either way.
+# A provisioning profile is REQUIRED, not optional. The entitlements injected
+# below (com.apple.application-identifier and keychain-access-groups) are
+# restricted: macOS only honours them when an embedded profile authorises
+# them, and AMFI kills the process at spawn when it cannot. The app is signed
+# and notarised either way, so a missing profile produces a build that passes
+# every check here and then dies instantly on the target Mac.
 PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 PROFILE_PATH=""
 if [ -d "$PROFILE_DIR" ]; then
     PROFILE_PATH=$(find "$PROFILE_DIR" -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Classroom Remote Developer ID" && echo "$1"' _ {} \; | head -1)
 fi
 
-if [ -n "$PROFILE_PATH" ]; then
-    echo "==> Embedding provisioning profile: $PROFILE_PATH"
-    cp "$PROFILE_PATH" "$ARCHIVE_APP/Contents/embedded.provisionprofile"
-else
-    echo "==> No 'Classroom Remote Developer ID' profile found - signing without one"
+if [ -z "$PROFILE_PATH" ]; then
+    echo "ERROR: 'Classroom Remote Developer ID' provisioning profile not found."
+    echo
+    echo "Create a Developer ID profile named 'Classroom Remote Developer ID' for"
+    echo "app ID $BUNDLE_ID at:"
+    echo "    https://developer.apple.com/account/resources/profiles"
+    echo "Download it and double-click to install, then re-run this script."
+    exit 1
 fi
+
+echo "==> Embedding provisioning profile: $PROFILE_PATH"
+cp "$PROFILE_PATH" "$ARCHIVE_APP/Contents/embedded.provisionprofile"
 
 # Sign frameworks and dylibs first
 echo "==> Signing with Developer ID..."
@@ -95,6 +104,23 @@ rm -rf "$ARCHIVE_PATH"
 
 echo "==> Verifying signature..."
 codesign --verify --deep --strict --verbose=1 "$APP_BUNDLE"
+
+# A valid signature does not prove the app can actually start: restricted
+# entitlements without a matching profile get the process killed by AMFI.
+echo "==> Verifying the app can launch..."
+"$APP_BUNDLE/Contents/MacOS/$APP_NAME" &
+LAUNCH_PID=$!
+sleep 4
+if kill -0 "$LAUNCH_PID" 2>/dev/null; then
+    kill "$LAUNCH_PID" 2>/dev/null || true
+    echo "    launches cleanly"
+else
+    wait "$LAUNCH_PID" 2>/dev/null || LAUNCH_STATUS=$?
+    echo "ERROR: the signed app exited immediately (status ${LAUNCH_STATUS:-unknown})."
+    echo "Status 137 means AMFI killed it: the injected entitlements are not"
+    echo "authorised by the embedded provisioning profile."
+    exit 1
+fi
 
 # Create DMG
 echo "==> Creating DMG..."
