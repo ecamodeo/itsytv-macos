@@ -15,7 +15,7 @@ set -e
 # Configuration
 APP_NAME="Classroom Remote"
 PKG_IDENTIFIER="com.pastapeddler.itsytv"
-INSTALLER_IDENTITY="Developer ID Installer: Eric Amodeo (ARN732594F)"
+INSTALLER_IDENTITY="Developer ID Installer: Eric Amodeo (6AL72H622G)"
 NOTARY_PROFILE="canisius"
 
 # Paths

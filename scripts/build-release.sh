@@ -5,7 +5,7 @@ set -e
 APP_NAME="Classroom Remote"
 BUNDLE_ID="com.pastapeddler.itsytv"
 VERSION=$(grep 'MARKETING_VERSION:' project.yml | grep -v CFBundle | sed 's/.*: *"\(.*\)"/\1/')
-SIGNING_IDENTITY="Developer ID Application: Eric Amodeo (ARN732594F)"
+SIGNING_IDENTITY="Developer ID Application: Eric Amodeo (6AL72H622G)"
 
 # Paths
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -68,12 +68,12 @@ cp "$PROJECT_DIR/itsytv/itsytv-direct.entitlements" "$RESOLVED_ENTITLEMENTS"
 
 # Inject entitlements that Xcode normally adds during signing
 sed -i '' 's|</dict>|    <key>com.apple.application-identifier</key>\
-    <string>ARN732594F.com.pastapeddler.itsytv</string>\
+    <string>6AL72H622G.com.pastapeddler.itsytv</string>\
     <key>com.apple.developer.team-identifier</key>\
-    <string>ARN732594F</string>\
+    <string>6AL72H622G</string>\
     <key>keychain-access-groups</key>\
     <array>\
-        <string>ARN732594F.*</string>\
+        <string>6AL72H622G.*</string>\
     </array>\
 </dict>|' "$RESOLVED_ENTITLEMENTS"
 
