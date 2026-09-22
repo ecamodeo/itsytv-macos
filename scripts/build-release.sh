@@ -42,17 +42,21 @@ echo "==> Checking architectures..."
 lipo -info "$ARCHIVE_APP/Contents/MacOS/$APP_NAME"
 
 # Find Developer ID provisioning profile
-PROFILE_PATH=$(find ~/Library/Developer/Xcode/UserData/Provisioning\ Profiles -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Classroom Remote Developer ID" && echo "$1"' _ {} \;)
-if [ -z "$PROFILE_PATH" ]; then
-    echo "ERROR: 'Classroom Remote Developer ID' provisioning profile not found."
-    echo "Download it from developer.apple.com and double-click to install."
-    exit 1
+# A Developer ID provisioning profile is only required for capabilities this
+# app does not use (iCloud, push, app groups). It is embedded when present and
+# skipped otherwise; the entitlements below are injected either way.
+PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+PROFILE_PATH=""
+if [ -d "$PROFILE_DIR" ]; then
+    PROFILE_PATH=$(find "$PROFILE_DIR" -name "*.provisionprofile" -exec sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "Classroom Remote Developer ID" && echo "$1"' _ {} \; | head -1)
 fi
-echo "==> Profile: $PROFILE_PATH"
 
-# Embed provisioning profile
-echo "==> Embedding provisioning profile..."
-cp "$PROFILE_PATH" "$ARCHIVE_APP/Contents/embedded.provisionprofile"
+if [ -n "$PROFILE_PATH" ]; then
+    echo "==> Embedding provisioning profile: $PROFILE_PATH"
+    cp "$PROFILE_PATH" "$ARCHIVE_APP/Contents/embedded.provisionprofile"
+else
+    echo "==> No 'Classroom Remote Developer ID' profile found - signing without one"
+fi
 
 # Sign frameworks and dylibs first
 echo "==> Signing with Developer ID..."
