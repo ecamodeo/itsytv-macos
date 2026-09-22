@@ -2,7 +2,7 @@ import AppIntents
 import os.log
 import ItsytvCore
 
-private let log = Logger(subsystem: "com.itsytv.app", category: "Intent")
+private let log = Logger(subsystem: "com.pastapeddler.itsytv", category: "Intent")
 
 struct AppleTVDeviceEntity: AppEntity {
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Apple TV")

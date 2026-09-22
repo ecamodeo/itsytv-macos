@@ -6,7 +6,7 @@ import os.log
 import ObjectiveC
 import ItsytvCore
 
-private let log = Logger(subsystem: "com.itsytv.app", category: "Panel")
+private let log = Logger(subsystem: "com.pastapeddler.itsytv", category: "Panel")
 
 final class AppController: NSObject, NSMenuDelegate {
 

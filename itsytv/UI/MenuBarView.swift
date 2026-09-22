@@ -33,7 +33,12 @@ struct RemoteControlView: View {
                     }
                     manager.disconnect()
                 }
+                // Extra gap before Close: it and the "..." button are visually
+                // identical circles, and Close acts instantly with no
+                // confirmation, so they need more separation than a mis-click
+                // tolerates at the default 8pt HStack spacing.
                 PanelCloseButton { manager.disconnect() }
+                    .padding(.leading, 8)
             }
             .padding(.horizontal, 8)
             .padding(.top, 8)
