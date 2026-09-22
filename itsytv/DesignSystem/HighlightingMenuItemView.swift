@@ -7,6 +7,11 @@ class HighlightingMenuItemView: NSView {
     var onMouseExit: (() -> Void)?
     var closesMenuOnAction: Bool = true
 
+    /// Optional trailing hot zone handled before `onAction`, used for in-row
+    /// controls such as a pin toggle. Never closes the menu.
+    var secondaryHitRect: NSRect?
+    var onSecondaryAction: (() -> Void)?
+
     private var isMouseInside = false
     private var trackingArea: NSTrackingArea?
     private var originalTextColors: [ObjectIdentifier: NSColor] = [:]
@@ -95,6 +100,16 @@ class HighlightingMenuItemView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // A click inside the secondary zone toggles that control instead of
+        // triggering the row, and leaves the menu open.
+        if let rect = secondaryHitRect, let secondary = onSecondaryAction {
+            let point = convert(event.locationInWindow, from: nil)
+            if rect.contains(point) {
+                secondary()
+                return
+            }
+        }
+
         guard let action = onAction else { return }
         if closesMenuOnAction {
             isMouseInside = false
